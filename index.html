@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gravity Meter - Soil Moisture Dashboard</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --text-color: #e0e0e0;
+            --accent-color: #00bcd4;
+            /* Cyan */
+            --danger-color: #ff5252;
+            --container-bg: rgba(255, 255, 255, 0.05);
+            --glass-border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            justify-content: center;
+        }
+
+        h1 {
+            font-weight: 300;
+            letter-spacing: 2px;
+            margin-bottom: 2rem;
+            text-transform: uppercase;
+            font-size: 1.5rem;
+        }
+
+        .dashboard-card {
+            background: var(--container-bg);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: var(--glass-border);
+            border-radius: 16px;
+            padding: 2rem;
+            width: 90%;
+            max-width: 400px;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* Gravity Container */
+        .gravity-meter {
+            width: 100px;
+            height: 300px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 50px;
+            position: relative;
+            margin: 2rem 0;
+            overflow: hidden;
+            border: 2px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .icon {
+            width: 60px;
+            height: 60px;
+            background: var(--accent-color);
+            border-radius: 50%;
+            position: absolute;
+            left: 50%;
+            bottom: 0;
+            /* Default position is 0% (bottom/dry) */
+            transform: translateX(-50%);
+            transition: bottom 1s cubic-bezier(0.25, 1, 0.5, 1);
+            /* Smooth fall/rise */
+            box-shadow: 0 0 20px var(--accent-color);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+            color: #000;
+        }
+
+        .moisture-value {
+            font-size: 2rem;
+            font-weight: 700;
+            margin: 1rem 0;
+        }
+
+        button {
+            background: linear-gradient(135deg, #00bcd4, #008ba3);
+            border: none;
+            padding: 1rem 3rem;
+            border-radius: 50px;
+            color: white;
+            font-size: 1.1rem;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-top: 1rem;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(0, 188, 212, 0.4);
+        }
+
+        button:active {
+            transform: translateY(1px);
+        }
+
+        .status-bar {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.8rem;
+            color: #888;
+            margin-bottom: 1rem;
+        }
+
+        .status-indicator {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #444;
+            /* Grey = disconnected */
+            margin-right: 5px;
+        }
+
+        .connected {
+            background-color: var(--accent-color);
+        }
+
+        .disconnected {
+            background-color: var(--danger-color);
+        }
+
+        /* Animation for pump active state */
+        .pump-active {
+            animation: pulse 1s infinite alternate;
+        }
+
+        @keyframes pulse {
+            from {
+                box-shadow: 0 0 10px var(--accent-color);
+            }
+
+            to {
+                box-shadow: 0 0 30px var(--accent-color);
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="dashboard-card">
+        <div class="status-bar">
+            <span><span id="connection-dot" class="status-indicator disconnected"></span> <span
+                    id="connection-text">Offline</span></span>
+            <span id="pump-status">Pump: Ready</span>
+        </div>
+
+        <h1>Gravity Meter</h1>
+
+        <div class="moisture-value" id="moisture-display">--%</div>
+
+        <div class="gravity-meter">
+            <!-- Icon moves based on moisture level -->
+            <!-- bottom: 0% = Dry (Gravity pulls down) -->
+            <!-- bottom: 100% = Wet (Floats up) -->
+            <div class="icon" id="gravity-icon">💧</div>
+        </div>
+
+        <button id="water-btn" onclick="activatePump()">Water</button>
+    </div>
+
+    <script>
+        const moistureDisplay = document.getElementById('moisture-display');
+        const gravityIcon = document.getElementById('gravity-icon');
+        const connectionDot = document.getElementById('connection-dot');
+        const connectionText = document.getElementById('connection-text');
+        const pumpStatus = document.getElementById('pump-status');
+        const waterBtn = document.getElementById('water-btn');
+
+        let socket;
+
+        function initWebSocket() {
+            console.log('Trying to open a WebSocket connection...');
+            // Adjust IP if testing locally without ESP32
+            const gateway = `ws://${window.location.hostname}/ws`;
+            socket = new WebSocket(gateway);
+
+            socket.onopen = onOpen;
+            socket.onclose = onClose;
+            socket.onmessage = onMessage;
+        }
+
+        function onOpen(event) {
+            console.log('Connection opened');
+            connectionDot.className = 'status-indicator connected';
+            connectionText.innerText = 'Online';
+        }
+
+        function onClose(event) {
+            console.log('Connection closed');
+            connectionDot.className = 'status-indicator disconnected';
+            connectionText.innerText = 'Offline';
+            setTimeout(initWebSocket, 2000); // Try to reconnect
+        }
+
+        function onMessage(event) {
+            console.log("Received: " + event.data);
+            const data = JSON.parse(event.data);
+
+            if (data.type === 'moisture') {
+                updateVisuals(data.value);
+            } else if (data.type === 'pump') {
+                updatePumpStatus(data.state);
+            }
+        }
+
+        function updateVisuals(moistureLevel) {
+            // moistureLevel is expected to be 0-100
+            // 0 = Dry (Bottom), 100 = Wet (Top)
+
+            // Invert logic if "falling" means dry
+            // As soil dries (moisture goes down), icon falls (bottom: 0%)
+            // So moistureLevel directly maps to bottom CSS property
+
+            // Constrain value
+            const level = Math.max(0, Math.min(100, moistureLevel));
+
+            gravityIcon.style.bottom = `calc(${level}% - 30px)`; // -30px to center icon on the line
+            moistureDisplay.innerText = `${level}%`;
+
+            // Change color based on level
+            if (level < 30) {
+                gravityIcon.style.backgroundColor = '#ff5252'; // Red warning
+                gravityIcon.innerText = '🍂';
+            } else {
+                gravityIcon.style.backgroundColor = '#00bcd4'; // Healthy Blue
+                gravityIcon.innerText = '💧';
+            }
+        }
+
+        function updatePumpStatus(isActive) {
+            if (isActive) {
+                pumpStatus.innerText = "Pump: ACTIVE";
+                pumpStatus.style.color = "#00bcd4";
+                waterBtn.classList.add('pump-active');
+                waterBtn.innerText = "Watering...";
+                waterBtn.disabled = true;
+            } else {
+                pumpStatus.innerText = "Pump: Ready";
+                pumpStatus.style.color = "#888";
+                waterBtn.classList.remove('pump-active');
+                waterBtn.innerText = "Water";
+                waterBtn.disabled = false;
+            }
+        }
+
+        function activatePump() {
+            if (socket.readyState === WebSocket.OPEN) {
+                socket.send("WATER");
+            } else {
+                alert("Connection lost!");
+            }
+        }
+
+        window.addEventListener('load', initWebSocket);
+    </script>
+</body>
+
+</html>
